@@ -9,7 +9,7 @@
         android:allowBackup="true"
         android:label="Masjidh Attendance"
         android:icon="@mipmap/ic_launcher"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@android:style/Theme.Black.NoTitleBar"
         android:usesCleartextTraffic="false"
         android:enableOnBackInvokedCallback="false">
 
