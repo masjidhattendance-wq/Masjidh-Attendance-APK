@@ -2,6 +2,7 @@ package com.niis.attendance;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Color;
@@ -60,7 +61,7 @@ public class MainActivity extends Activity {
 
         webView.setWebViewClient(new WebViewClient());
 
-        // APK-இலிருந்து Photo Upload (Gallery / Files) வேலை செய்ய onShowFileChooser
+        // Photo Upload மற்றும் Backup கோப்புத் தெரிவு வேலை செய்ய onShowFileChooser
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(
@@ -73,18 +74,27 @@ public class MainActivity extends Activity {
                 }
                 MainActivity.this.filePathCallback = filePathCallback;
 
+                // HTML கேட்பது photo-வா அல்லது backup கோப்பா என்று பார்த்தல்
+                boolean imagesOnly = false;
+                for (String type : fileChooserParams.getAcceptTypes()) {
+                    if (type != null && type.startsWith("image")) imagesOnly = true;
+                }
+
                 Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("image/*");
+                intent.setType(imagesOnly ? "image/*" : "*/*");
+                if (fileChooserParams.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
 
                 try {
                     startActivityForResult(
-                        Intent.createChooser(intent, "Select Photo"),
+                        Intent.createChooser(intent, imagesOnly ? "Select Photo" : "Select Files"),
                         FILE_CHOOSER_RESULT_CODE
                     );
                 } catch (Exception e) {
                     MainActivity.this.filePathCallback = null;
-                    Toast.makeText(MainActivity.this, "Cannot open gallery", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, "Cannot open files", Toast.LENGTH_SHORT).show();
                     return false;
                 }
                 return true;
@@ -95,16 +105,21 @@ public class MainActivity extends Activity {
         webView.loadUrl("https://masjidhattendance-wq.github.io/Masjidh-Marking-/");
     }
 
-    // தேர்ந்தெடுத்த போட்டோவை WebView-க்கு அனுப்புதல்
+    // தேர்ந்தெடுத்த கோப்புகளை WebView-க்கு அனுப்புதல் (ஒன்று அல்லது பல)
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == FILE_CHOOSER_RESULT_CODE) {
             if (filePathCallback == null) return;
             Uri[] results = null;
             if (resultCode == Activity.RESULT_OK && data != null) {
-                String dataString = data.getDataString();
-                if (dataString != null) {
-                    results = new Uri[]{Uri.parse(dataString)};
+                ClipData clip = data.getClipData();
+                if (clip != null) {
+                    results = new Uri[clip.getItemCount()];
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        results[i] = clip.getItemAt(i).getUri();
+                    }
+                } else if (data.getData() != null) {
+                    results = new Uri[]{data.getData()};
                 }
             }
             filePathCallback.onReceiveValue(results);
