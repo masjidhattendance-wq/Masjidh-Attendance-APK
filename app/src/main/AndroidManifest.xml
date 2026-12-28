@@ -11,7 +11,7 @@
         android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Black.NoTitleBar"
         android:usesCleartextTraffic="false"
-        android:enableOnBackInvokedCallback="false">
+        android:enableOnBackInvokedCallback="true">
 
         <activity
             android:name="com.niis.attendance.MainActivity"
