@@ -17,6 +17,7 @@ import android.util.Base64;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.animation.DecelerateInterpolator;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -211,6 +212,9 @@ public class MainActivity extends Activity {
                     Bitmap shot = pageShots.get(pageShots.size() - 1);
                     if (shot == null) return;
                     previousPage.setImageBitmap(shot);
+                    previousPage.setAlpha(0.45f);
+                    previousPage.setScaleX(0.93f);
+                    previousPage.setScaleY(0.93f);
                     previousPage.setVisibility(View.VISIBLE);
                     showing = true;
                 }
@@ -220,9 +224,14 @@ public class MainActivity extends Activity {
                     if (!showing) return;
                     float side = event.getSwipeEdge() == BackEvent.EDGE_LEFT ? 1f : -1f;
                     float p = event.getProgress();
-                    webView.setTranslationX(side * p * webView.getWidth() * 0.85f);
-                    previousPage.setScaleX(0.94f + 0.06f * p);
-                    previousPage.setScaleY(0.94f + 0.06f * p);
+                    // தற்போதைய பக்கம் சற்றுச் சுருங்கி நகரும்; முந்தைய பக்கம் தெளிவாகும்
+                    webView.setTranslationX(side * p * webView.getWidth() * 0.14f);
+                    webView.setScaleX(1f - 0.10f * p);
+                    webView.setScaleY(1f - 0.10f * p);
+                    webView.setAlpha(1f - 0.20f * p);
+                    previousPage.setAlpha(0.45f + 0.35f * p);
+                    previousPage.setScaleX(0.93f + 0.05f * p);
+                    previousPage.setScaleY(0.93f + 0.05f * p);
                 }
 
                 @Override
@@ -233,12 +242,20 @@ public class MainActivity extends Activity {
                     }
                     showing = false;
                     float side = webView.getTranslationX() >= 0 ? 1f : -1f;
-                    previousPage.animate().scaleX(1f).scaleY(1f).setDuration(160).start();
-                    webView.animate().translationX(side * webView.getWidth()).setDuration(160)
+                    DecelerateInterpolator smooth = new DecelerateInterpolator(1.6f);
+                    previousPage.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                        .setDuration(260).setInterpolator(smooth).start();
+                    // பழைய பக்கம் ஒரு துண்டும் மீதமில்லாமல் முழுமையாக மறையும்
+                    webView.animate().alpha(0f).scaleX(0.84f).scaleY(0.84f)
+                        .translationX(side * webView.getWidth() * 0.30f)
+                        .setDuration(220).setInterpolator(smooth)
                         .withEndAction(() -> {
-                            // முந்தைய பக்கத்தின் படத்தை மேலே வைத்து, அதன் கீழே WebView-ஐ வரைதல்
+                            previousPage.animate().cancel();
+                            previousPage.setAlpha(1f);
+                            previousPage.setScaleX(1f);
+                            previousPage.setScaleY(1f);
                             previousPage.bringToFront();
-                            webView.setTranslationX(0f);
+                            resetWebView();
                             handleBack();
                             webView.postDelayed(() -> webView.postVisualStateCallback(0,
                                 new WebView.VisualStateCallback() {
@@ -247,7 +264,6 @@ public class MainActivity extends Activity {
                                         webView.postDelayed(() -> uncoverPage(), 100);
                                     }
                                 }), 60);
-                            // ஏதாவது தாமதமானாலும் படம் நீங்க வேண்டும்
                             webView.postDelayed(() -> uncoverPage(), 900);
                         }).start();
                 }
@@ -255,7 +271,9 @@ public class MainActivity extends Activity {
                 @Override
                 public void onBackCancelled() {
                     showing = false;
-                    webView.animate().translationX(0f).setDuration(160)
+                    previousPage.animate().alpha(0.45f).setDuration(200).start();
+                    webView.animate().translationX(0f).scaleX(1f).scaleY(1f).alpha(1f)
+                        .setDuration(200).setInterpolator(new DecelerateInterpolator())
                         .withEndAction(() -> previousPage.setVisibility(View.GONE)).start();
                 }
             });
@@ -273,8 +291,16 @@ public class MainActivity extends Activity {
         previousPage.setAlpha(1f);
         previousPage.setScaleX(1f);
         previousPage.setScaleY(1f);
-        webView.setTranslationX(0f);
+        resetWebView();
         webView.bringToFront();
+    }
+
+    private void resetWebView() {
+        webView.animate().cancel();
+        webView.setTranslationX(0f);
+        webView.setScaleX(1f);
+        webView.setScaleY(1f);
+        webView.setAlpha(1f);
     }
 
     // Back-ஐ HTML-இன் window.appBack() உடன் இணைத்தல்
