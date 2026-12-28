@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -12,23 +14,40 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.Toast;
+import android.window.BackEvent;
+import android.window.OnBackAnimationCallback;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 
 public class MainActivity extends Activity {
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_RESULT_CODE = 1001;
+
+    // Back animation: முந்தைய பக்கங்களின் படங்கள்
+    private ImageView previousPage;
+    private final ArrayList<Bitmap> pageShots = new ArrayList<>();
+    private Bitmap lastTapShot;
+    private boolean overlayOpen = false;
+    private float downX, downY;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -44,7 +63,16 @@ public class MainActivity extends Activity {
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.BLACK);
-        setContentView(webView);
+        // கீழே முந்தைய பக்கத்தின் படம், மேலே WebView
+        previousPage = new ImageView(this);
+        previousPage.setScaleType(ImageView.ScaleType.FIT_XY);
+        previousPage.setVisibility(View.GONE);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        root.addView(previousPage, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(webView, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
+        registerBackGesture();
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -129,33 +157,134 @@ public class MainActivity extends Activity {
         }
     }
 
-    // போன் Back Button-ஐ HTML-இன் window.appBack() உடன் இணைத்தல்
+    // ஒரு button-ஐத் தட்டும்போது, பக்கம் மாறும் முன் அதன் படத்தை எடுத்தல்
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getAction() == MotionEvent.ACTION_DOWN) {
+            downX = event.getX();
+            downY = event.getY();
+        } else if (event.getAction() == MotionEvent.ACTION_UP) {
+            int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+            if (Math.abs(event.getX() - downX) < slop && Math.abs(event.getY() - downY) < slop) {
+                lastTapShot = takeShot();
+            }
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    private Bitmap takeShot() {
+        if (Build.VERSION.SDK_INT < 34 || webView == null || webView.getWidth() == 0) return null;
+        try {
+            Bitmap shot = Bitmap.createBitmap(webView.getWidth() / 2, webView.getHeight() / 2, Bitmap.Config.RGB_565);
+            Canvas canvas = new Canvas(shot);
+            canvas.scale(0.5f, 0.5f);
+            canvas.translate(-webView.getScrollX(), -webView.getScrollY());
+            webView.draw(canvas);
+            return shot;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private void registerBackGesture() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            registerAnimatedBack();
+        } else if (Build.VERSION.SDK_INT >= 33) {
+            OnBackInvokedCallback callback = this::handleBack;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+        }
+    }
+
+    // Android 14+: விரலுடன் பக்கம் நகர்ந்து, பின்னால் முந்தைய பக்கம் தெரியும்
+    private void registerAnimatedBack() {
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            new OnBackAnimationCallback() {
+                private boolean showing = false;
+
+                @Override
+                public void onBackStarted(BackEvent event) {
+                    showing = false;
+                    if (overlayOpen || pageShots.isEmpty()) return;
+                    Bitmap shot = pageShots.get(pageShots.size() - 1);
+                    if (shot == null) return;
+                    previousPage.setImageBitmap(shot);
+                    previousPage.setVisibility(View.VISIBLE);
+                    showing = true;
+                }
+
+                @Override
+                public void onBackProgressed(BackEvent event) {
+                    if (!showing) return;
+                    float side = event.getSwipeEdge() == BackEvent.EDGE_LEFT ? 1f : -1f;
+                    float p = event.getProgress();
+                    webView.setTranslationX(side * p * webView.getWidth() * 0.85f);
+                    previousPage.setScaleX(0.94f + 0.06f * p);
+                    previousPage.setScaleY(0.94f + 0.06f * p);
+                }
+
+                @Override
+                public void onBackInvoked() {
+                    if (!showing) {
+                        handleBack();
+                        return;
+                    }
+                    showing = false;
+                    float side = webView.getTranslationX() >= 0 ? 1f : -1f;
+                    previousPage.animate().scaleX(1f).scaleY(1f).setDuration(160).start();
+                    webView.animate().translationX(side * webView.getWidth()).setDuration(160)
+                        .withEndAction(() -> {
+                            handleBack();
+                            webView.postDelayed(() -> {
+                                webView.setTranslationX(0f);
+                                previousPage.setVisibility(View.GONE);
+                            }, 140);
+                        }).start();
+                }
+
+                @Override
+                public void onBackCancelled() {
+                    showing = false;
+                    webView.animate().translationX(0f).setDuration(160)
+                        .withEndAction(() -> previousPage.setVisibility(View.GONE)).start();
+                }
+            });
+    }
+
+    // Back-ஐ HTML-இன் window.appBack() உடன் இணைத்தல்
+    private void handleBack() {
+        if (webView == null) {
+            finish();
+            return;
+        }
+        webView.evaluateJavascript(
+            "(function(){ return (typeof window.appBack === 'function') ? window.appBack() : false; })();",
+            value -> {
+                if (!"true".equals(value)) finish();
+            });
+    }
+
+    // Android 12 மற்றும் பழைய phone-களுக்கு
     @Override
     public void onBackPressed() {
-        if (webView != null) {
-            webView.evaluateJavascript(
-                "(function(){ return (typeof window.appBack === 'function') ? window.appBack() : false; })();",
-                new ValueCallback<String>() {
-                    @Override
-                    public void onReceiveValue(String value) {
-                        if (!"true".equals(value)) {
-                            runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    MainActivity.super.onBackPressed();
-                                }
-                            });
-                        }
-                    }
-                }
-            );
-        } else {
-            super.onBackPressed();
-        }
+        handleBack();
     }
 
     // PDF & PNG Photo-வை Downloads ஃபோல்டரில் சேமிக்கும் Bridge
     public class WebAppInterface {
+        // HTML சொல்வது: எத்தனை பக்கங்கள் பின்னால் உள்ளன, popup திறந்துள்ளதா
+        @JavascriptInterface
+        public void navState(int depth, boolean overlay) {
+            runOnUiThread(() -> {
+                overlayOpen = overlay;
+                while (pageShots.size() > Math.max(depth, 0)) pageShots.remove(pageShots.size() - 1);
+                while (pageShots.size() < depth) pageShots.add(lastTapShot);
+                // நினைவகத்தைச் சேமிக்க, பழைய படங்களை நீக்குதல்
+                for (int i = 0; i < pageShots.size() - 6; i++) pageShots.set(i, null);
+            });
+        }
+
         @JavascriptInterface
         public void downloadPdf(String dataUrl, String filename) {
             try {
