@@ -175,9 +175,9 @@ public class MainActivity extends Activity {
     private Bitmap takeShot() {
         if (Build.VERSION.SDK_INT < 34 || webView == null || webView.getWidth() == 0) return null;
         try {
-            Bitmap shot = Bitmap.createBitmap(webView.getWidth() / 2, webView.getHeight() / 2, Bitmap.Config.RGB_565);
+            Bitmap shot = Bitmap.createBitmap(webView.getWidth() * 3 / 4, webView.getHeight() * 3 / 4, Bitmap.Config.RGB_565);
             Canvas canvas = new Canvas(shot);
-            canvas.scale(0.5f, 0.5f);
+            canvas.scale(0.75f, 0.75f);
             canvas.translate(-webView.getScrollX(), -webView.getScrollY());
             webView.draw(canvas);
             return shot;
@@ -206,6 +206,7 @@ public class MainActivity extends Activity {
                 @Override
                 public void onBackStarted(BackEvent event) {
                     showing = false;
+                    resetPages();
                     if (overlayOpen || pageShots.isEmpty()) return;
                     Bitmap shot = pageShots.get(pageShots.size() - 1);
                     if (shot == null) return;
@@ -235,11 +236,19 @@ public class MainActivity extends Activity {
                     previousPage.animate().scaleX(1f).scaleY(1f).setDuration(160).start();
                     webView.animate().translationX(side * webView.getWidth()).setDuration(160)
                         .withEndAction(() -> {
+                            // முந்தைய பக்கத்தின் படத்தை மேலே வைத்து, அதன் கீழே WebView-ஐ வரைதல்
+                            previousPage.bringToFront();
+                            webView.setTranslationX(0f);
                             handleBack();
-                            webView.postDelayed(() -> {
-                                webView.setTranslationX(0f);
-                                previousPage.setVisibility(View.GONE);
-                            }, 140);
+                            webView.postDelayed(() -> webView.postVisualStateCallback(0,
+                                new WebView.VisualStateCallback() {
+                                    @Override
+                                    public void onComplete(long requestId) {
+                                        webView.postDelayed(() -> uncoverPage(), 100);
+                                    }
+                                }), 60);
+                            // ஏதாவது தாமதமானாலும் படம் நீங்க வேண்டும்
+                            webView.postDelayed(() -> uncoverPage(), 900);
                         }).start();
                 }
 
@@ -250,6 +259,22 @@ public class MainActivity extends Activity {
                         .withEndAction(() -> previousPage.setVisibility(View.GONE)).start();
                 }
             });
+    }
+
+    // புதிய பக்கம் வரைந்து முடிந்ததும் படத்தை மெதுவாக நீக்குதல்
+    private void uncoverPage() {
+        if (previousPage.getVisibility() != View.VISIBLE) return;
+        previousPage.animate().alpha(0f).setDuration(120).withEndAction(this::resetPages).start();
+    }
+
+    private void resetPages() {
+        previousPage.animate().cancel();
+        previousPage.setVisibility(View.GONE);
+        previousPage.setAlpha(1f);
+        previousPage.setScaleX(1f);
+        previousPage.setScaleY(1f);
+        webView.setTranslationX(0f);
+        webView.bringToFront();
     }
 
     // Back-ஐ HTML-இன் window.appBack() உடன் இணைத்தல்
