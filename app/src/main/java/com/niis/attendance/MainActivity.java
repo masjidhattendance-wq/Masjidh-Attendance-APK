@@ -1,5 +1,8 @@
 package com.niis.attendance;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ClipData;
@@ -35,7 +38,8 @@ import android.window.OnBackInvokedDispatcher;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 public class MainActivity extends Activity {
 
@@ -43,12 +47,20 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_RESULT_CODE = 1001;
 
-    // Back animation: முந்தைய பக்கங்களின் படங்கள்
+    // Back animation: ஒவ்வொரு திரையின் படம், அதன் பெயருடன்
     private ImageView previousPage;
-    private final ArrayList<Bitmap> pageShots = new ArrayList<>();
-    private Bitmap lastTapShot;
-    private boolean overlayOpen = false;
+    private final LinkedHashMap<String, Bitmap> shots = new LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Bitmap> eldest) {
+            return size() > 8;
+        }
+    };
+    private String currentScreen = "";
+    private String backScreen = "";
     private float downX, downY;
+    private float shownAmount = 0f;
+    private float swipeSide = 1f;
+    private ValueAnimator running;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -69,7 +81,7 @@ public class MainActivity extends Activity {
         previousPage.setScaleType(ImageView.ScaleType.FIT_XY);
         previousPage.setVisibility(View.GONE);
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackgroundColor(Color.rgb(18, 7, 38));
         root.addView(previousPage, new FrameLayout.LayoutParams(-1, -1));
         root.addView(webView, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
@@ -167,7 +179,8 @@ public class MainActivity extends Activity {
         } else if (event.getAction() == MotionEvent.ACTION_UP) {
             int slop = ViewConfiguration.get(this).getScaledTouchSlop();
             if (Math.abs(event.getX() - downX) < slop && Math.abs(event.getY() - downY) < slop) {
-                lastTapShot = takeShot();
+                Bitmap shot = takeShot();
+                if (shot != null && !currentScreen.isEmpty()) shots.put(currentScreen, shot);
             }
         }
         return super.dispatchTouchEvent(event);
@@ -197,7 +210,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    // Android 14+: விரலுடன் பக்கம் நகர்ந்து, பின்னால் முந்தைய பக்கம் தெரியும்
+    // Android 14+: விரலுடன் இப்போதைய பக்கம் முழுவதும் மறைந்து, முந்தைய பக்கம் தோன்றும்
     private void registerAnimatedBack() {
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
             OnBackInvokedDispatcher.PRIORITY_DEFAULT,
@@ -206,32 +219,20 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onBackStarted(BackEvent event) {
-                    showing = false;
+                    stopRunning();
                     resetPages();
-                    if (overlayOpen || pageShots.isEmpty()) return;
-                    Bitmap shot = pageShots.get(pageShots.size() - 1);
-                    if (shot == null) return;
+                    Bitmap shot = shots.get(backScreen);
+                    showing = shot != null;
+                    if (!showing) return;
+                    swipeSide = event.getSwipeEdge() == BackEvent.EDGE_LEFT ? 1f : -1f;
                     previousPage.setImageBitmap(shot);
-                    previousPage.setAlpha(0.45f);
-                    previousPage.setScaleX(0.93f);
-                    previousPage.setScaleY(0.93f);
                     previousPage.setVisibility(View.VISIBLE);
-                    showing = true;
+                    showAmount(0f);
                 }
 
                 @Override
                 public void onBackProgressed(BackEvent event) {
-                    if (!showing) return;
-                    float side = event.getSwipeEdge() == BackEvent.EDGE_LEFT ? 1f : -1f;
-                    float p = event.getProgress();
-                    // தற்போதைய பக்கம் சற்றுச் சுருங்கி நகரும்; முந்தைய பக்கம் தெளிவாகும்
-                    webView.setTranslationX(side * p * webView.getWidth() * 0.14f);
-                    webView.setScaleX(1f - 0.10f * p);
-                    webView.setScaleY(1f - 0.10f * p);
-                    webView.setAlpha(1f - 0.20f * p);
-                    previousPage.setAlpha(0.45f + 0.35f * p);
-                    previousPage.setScaleX(0.93f + 0.05f * p);
-                    previousPage.setScaleY(0.93f + 0.05f * p);
+                    if (showing) showAmount(Math.min(1f, event.getProgress() * 1.8f));
                 }
 
                 @Override
@@ -241,42 +242,70 @@ public class MainActivity extends Activity {
                         return;
                     }
                     showing = false;
-                    float side = webView.getTranslationX() >= 0 ? 1f : -1f;
-                    DecelerateInterpolator smooth = new DecelerateInterpolator(1.6f);
-                    previousPage.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                        .setDuration(260).setInterpolator(smooth).start();
-                    // பழைய பக்கம் ஒரு துண்டும் மீதமில்லாமல் முழுமையாக மறையும்
-                    webView.animate().alpha(0f).scaleX(0.84f).scaleY(0.84f)
-                        .translationX(side * webView.getWidth() * 0.30f)
-                        .setDuration(220).setInterpolator(smooth)
-                        .withEndAction(() -> {
-                            previousPage.animate().cancel();
-                            previousPage.setAlpha(1f);
-                            previousPage.setScaleX(1f);
-                            previousPage.setScaleY(1f);
-                            previousPage.bringToFront();
-                            resetWebView();
-                            handleBack();
-                            webView.postDelayed(() -> webView.postVisualStateCallback(0,
-                                new WebView.VisualStateCallback() {
-                                    @Override
-                                    public void onComplete(long requestId) {
-                                        webView.postDelayed(() -> uncoverPage(), 100);
-                                    }
-                                }), 60);
-                            webView.postDelayed(() -> uncoverPage(), 900);
-                        }).start();
+                    animateAmount(1f, () -> {
+                        // முந்தைய பக்கத்தின் படத்தை மேலே வைத்து, அதன் கீழே WebView-ஐ மாற்றுதல்
+                        previousPage.bringToFront();
+                        resetWebView();
+                        handleBack();
+                        webView.postDelayed(() -> webView.postVisualStateCallback(0,
+                            new WebView.VisualStateCallback() {
+                                @Override
+                                public void onComplete(long requestId) {
+                                    webView.postDelayed(() -> uncoverPage(), 120);
+                                }
+                            }), 60);
+                        webView.postDelayed(() -> uncoverPage(), 900);
+                    });
                 }
 
                 @Override
                 public void onBackCancelled() {
+                    if (!showing) return;
                     showing = false;
-                    previousPage.animate().alpha(0.45f).setDuration(200).start();
-                    webView.animate().translationX(0f).scaleX(1f).scaleY(1f).alpha(1f)
-                        .setDuration(200).setInterpolator(new DecelerateInterpolator())
-                        .withEndAction(() -> previousPage.setVisibility(View.GONE)).start();
+                    animateAmount(0f, () -> resetPages());
                 }
             });
+    }
+
+    // amount 0 = இப்போதைய பக்கம், 0.5 = அது முழுவதும் மறைந்தது, 1 = முந்தைய பக்கம் முழு வெளிச்சத்தில்
+    private void showAmount(float amount) {
+        shownAmount = amount;
+        float out = Math.min(1f, amount * 2f);
+        float in = Math.max(0f, amount * 2f - 1f);
+        webView.setAlpha(1f - out);
+        webView.setTranslationX(swipeSide * out * webView.getWidth() * 0.6f);
+        webView.setScaleX(1f - 0.12f * out);
+        webView.setScaleY(1f - 0.12f * out);
+        previousPage.setAlpha(in);
+        previousPage.setScaleX(0.95f + 0.05f * in);
+        previousPage.setScaleY(0.95f + 0.05f * in);
+    }
+
+    private void animateAmount(float target, Runnable after) {
+        stopRunning();
+        running = ValueAnimator.ofFloat(shownAmount, target);
+        running.setDuration((long) (80 + 220 * Math.abs(target - shownAmount)));
+        running.setInterpolator(new DecelerateInterpolator(1.4f));
+        running.addUpdateListener(a -> showAmount((float) a.getAnimatedValue()));
+        running.addListener(new AnimatorListenerAdapter() {
+            private boolean stopped = false;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                stopped = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (!stopped) after.run();
+            }
+        });
+        running.start();
+    }
+
+    private void stopRunning() {
+        if (running != null) running.cancel();
+        running = null;
     }
 
     // புதிய பக்கம் வரைந்து முடிந்ததும் படத்தை மெதுவாக நீக்குதல்
@@ -324,15 +353,12 @@ public class MainActivity extends Activity {
 
     // PDF & PNG Photo-வை Downloads ஃபோல்டரில் சேமிக்கும் Bridge
     public class WebAppInterface {
-        // HTML சொல்வது: எத்தனை பக்கங்கள் பின்னால் உள்ளன, popup திறந்துள்ளதா
+        // HTML சொல்வது: இப்போதைய திரை எது, Back அழுத்தினால் எது
         @JavascriptInterface
-        public void navState(int depth, boolean overlay) {
+        public void pageState(String current, String back) {
             runOnUiThread(() -> {
-                overlayOpen = overlay;
-                while (pageShots.size() > Math.max(depth, 0)) pageShots.remove(pageShots.size() - 1);
-                while (pageShots.size() < depth) pageShots.add(lastTapShot);
-                // நினைவகத்தைச் சேமிக்க, பழைய படங்களை நீக்குதல்
-                for (int i = 0; i < pageShots.size() - 6; i++) pageShots.set(i, null);
+                currentScreen = current;
+                backScreen = back;
             });
         }
 
